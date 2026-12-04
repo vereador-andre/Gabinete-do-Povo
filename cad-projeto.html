@@ -11,6 +11,11 @@
         h2 { color: #1e3a8a; margin-top: 0; }
         label { display: block; margin: 15px 0 5px; font-size: 13px; font-weight: 600; color: #64748b; }
         input, textarea { width: 100%; padding: 12px; border: 1px solid #e2e8f0; border-radius: 10px; box-sizing: border-box; font-family: inherit; }
+        .caixa-arquivo { margin-top: 10px; padding: 12px; border: 1px dashed #94a3b8; border-radius: 12px; background: #f8fafc; }
+        .caixa-arquivo input[type="file"] { padding: 6px 0; border: none; background: transparent; font-size: 12px; }
+        .status-upload { font-size: 12px; font-weight: 600; margin-top: 6px; color: #1e3a8a; display: none; }
+        .preview-midia { margin-top: 10px; display: none; }
+        .preview-midia img, .preview-midia video { width: 100%; max-height: 220px; border-radius: 10px; object-fit: cover; }
         .btn-salvar { background: #1e3a8a; color: white; border: none; width: 100%; padding: 15px; border-radius: 12px; margin-top: 25px; font-weight: 600; cursor: pointer; }
         .btn-salvar:disabled { background: #94a3b8; }
         .btn-voltar { display: block; text-align: center; margin-top: 15px; color: #64748b; text-decoration: none; font-size: 13px; }
@@ -32,8 +37,15 @@
         <label>Descrição</label>
         <textarea id="texto" rows="6" required></textarea>
 
-        <label>Link da Imagem ou Vídeo</label>
+        <label>Link da Imagem ou Vídeo (Opcional se enviar arquivo)</label>
         <input type="url" id="link" placeholder="https://...">
+
+        <div class="caixa-arquivo">
+            <label style="margin-top: 0; color: #1e3a8a;">Ou enviar Imagem / Vídeo dos seus arquivos</label>
+            <input type="file" id="arquivoMidia" accept="image/*,video/*">
+            <div id="statusUpload" class="status-upload"></div>
+            <div id="previewMidia" class="preview-midia"></div>
+        </div>
 
         <button type="submit" id="btnPublicar" class="btn-salvar">Publicar Projeto</button>
     </form>
@@ -45,10 +57,49 @@
 <script src="https://www.gstatic.com/firebasejs/8.10.1/firebase-firestore.js"></script>
 
 <script>
+    const CLOUDINARY_CLOUD_NAME = "msmmf5hk";
+    const CLOUDINARY_UPLOAD_PRESET = "zjocfioq";
+
     const firebaseConfig = { apiKey: "AIzaSyAS_4zDyNAMXGAF9tp-30QIp0ywRJhIjLc", authDomain: "gabinete-do-povo.firebaseapp.com", projectId: "gabinete-do-povo" };
     if (!firebase.apps.length) { firebase.initializeApp(firebaseConfig); }
     const db = firebase.firestore();
     const auth = firebase.auth();
+
+    const inputArquivo = document.getElementById("arquivoMidia");
+    const previewBox = document.getElementById("previewMidia");
+    const statusUpload = document.getElementById("statusUpload");
+
+    inputArquivo.addEventListener("change", () => {
+        const file = inputArquivo.files[0];
+        previewBox.innerHTML = "";
+        if (!file) { previewBox.style.display = "none"; return; }
+        const urlTemp = URL.createObjectURL(file);
+        previewBox.style.display = "block";
+        previewBox.innerHTML = file.type.startsWith("video/")
+            ? `<video src="${urlTemp}" controls></video>`
+            : `<img src="${urlTemp}" alt="Prévia da mídia">`;
+    });
+
+    async function enviarArquivoCloudinary(file) {
+        const tipoRota = file.type.startsWith("video/") ? "video" : "image";
+        const formData = new FormData();
+        formData.append("file", file);
+        formData.append("upload_preset", CLOUDINARY_UPLOAD_PRESET);
+
+        statusUpload.style.display = "block";
+        statusUpload.innerText = "Enviando arquivo de mídia...";
+
+        const resp = await fetch(`https://api.cloudinary.com/v1_1/${CLOUDINARY_CLOUD_NAME}/${tipoRota}/upload`, {
+            method: "POST",
+            body: formData
+        });
+        const dados = await resp.json();
+        if (!resp.ok || !dados.secure_url) {
+            throw new Error((dados.error && dados.error.message) || "Falha ao enviar mídia.");
+        }
+        statusUpload.innerText = "Mídia enviada com sucesso!";
+        return dados.secure_url;
+    }
 
     document.getElementById("formProjeto").onsubmit = async (e) => {
         e.preventDefault();
@@ -56,23 +107,33 @@
         if (!user) { alert("Faça login novamente."); window.location.href = "login.html"; return; }
 
         const btn = document.getElementById("btnPublicar");
+        const textoOriginal = btn.innerText;
         btn.innerText = "Publicando...";
         btn.disabled = true;
 
         try {
+            let linkFinal = document.getElementById("link").value.trim();
+            const arquivo = inputArquivo.files[0];
+            if (arquivo) {
+                linkFinal = await enviarArquivoCloudinary(arquivo);
+                document.getElementById("link").value = linkFinal;
+            }
+
             await db.collection("projetos").add({
                 categoria: document.getElementById("categoria").value,
                 titulo: document.getElementById("titulo").value,
                 data: document.getElementById("data").value,
                 texto: document.getElementById("texto").value,
-                link: document.getElementById("link").value,
+                link: linkFinal,
                 criadoEm: firebase.firestore.FieldValue.serverTimestamp()
             });
             alert("Projeto publicado com sucesso!");
             window.location.href = "admin.html";
         } catch (error) {
+            statusUpload.style.display = "block";
+            statusUpload.innerText = "Erro: " + error.message;
             alert("Erro: " + error.message);
-            btn.innerText = "Publicar Projeto";
+            btn.innerText = textoOriginal;
             btn.disabled = false;
         }
     };
